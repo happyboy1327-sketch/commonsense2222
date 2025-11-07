@@ -1,0 +1,1033 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>랜덤 상식 퀴즈</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font (Tailwind default) -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet">
+    <style>
+        /* 커스텀 스타일 및 폰트 설정 */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1e1e2d; /* 짙은 배경 */
+            color: #e0e0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        /* 블러 효과를 위한 배경 컨테이너 */
+        #app-container {
+            background: rgba(30, 30, 50, 0.7); /* 불투명한 배경 */
+            backdrop-filter: blur(10px); /* 블러 효과 */
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            width: 100%;
+            max-width: 600px;
+            padding: 30px;
+            min-height: 500px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 보라-연두 그라데이션 버튼 스타일 */
+        .gradient-button {
+            background-image: linear-gradient(135deg, #a78bfa 0%, #4ade80 100%); /* 보라색 -> 연두색 */
+            transition: all 0.3s ease;
+            color: #1e1e2d;
+            font-weight: 700;
+            box-shadow: 0 4px 15px rgba(167, 139, 250, 0.4);
+        }
+        .gradient-button:hover {
+            opacity: 0.9;
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(74, 222, 128, 0.5);
+        }
+        .gradient-button:disabled {
+            background-image: none;
+            background-color: #4a5568; /* Gray-700 */
+            cursor: not-allowed;
+            box-shadow: none;
+            color: #a0aec0;
+        }
+
+        /* 퀴즈 카드 디자인 */
+        .quiz-card {
+            background: rgba(45, 45, 70, 0.9);
+            border: 1px solid rgba(167, 139, 250, 0.3);
+            border-radius: 15px;
+            padding: 25px;
+            width: 100%;
+            margin-bottom: 20px;
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+        
+        /* 퀴즈 옵션 버튼 스타일 */
+        .quiz-option-button {
+            background-color: #374151; /* bg-gray-700 */
+            color: #e0e0f0; /* text-white */
+            border: 1px solid transparent;
+            text-align: left;
+            transition: background-color 0.2s, border-color 0.2s;
+        }
+        .quiz-option-button:hover:not([disabled]) {
+            background-color: #8b5cf6; /* hover:bg-purple-600 */
+            border-color: #a78bfa;
+        }
+
+        /* 타이머 숫자에 부드러운 애니메이션 적용을 위한 기본 스타일 */
+        #quiz-timer {
+            transition: color 0.5s ease-in-out, filter 0.5s ease-in-out;
+        }
+
+        /* 신규 애니메이션: 내려오기 + 밝게 */
+        @keyframes timer-tick {
+            0% {
+                opacity: 0.5;
+                transform: translateY(-10px) scale(0.9); /* 위에서 시작 */
+                filter: brightness(1.5); /* 밝게 */
+            }
+            50% {
+                opacity: 1;
+                transform: translateY(0) scale(1.1); /* 중앙으로 내려오면서 약간 커지고 */
+                filter: brightness(2.5); /* 가장 밝게 */
+            }
+            100% {
+                transform: translateY(0) scale(1.0);
+                filter: brightness(1.0); /* 원래 밝기로 복귀 */
+            }
+        }
+        
+        .timer-animate {
+            animation: timer-tick 0.5s ease-out forwards;
+        }
+    </style>
+    <!-- Firebase SDK Imports -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Firestore 로깅 활성화 (디버깅 용)
+        setLogLevel('Debug');
+
+        // 전역 변수 설정
+        window.db = null;
+        window.auth = null;
+        window.userId = null;
+        
+        // 캔버스 환경 변수 사용 (Vercel에서는 이 값이 null이거나 정의되지 않을 수 있습니다.)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        /**
+         * @description Firebase를 초기화하고 사용자 인증을 처리합니다.
+         */
+        async function initializeFirebase() {
+            // Vercel 환경에서는 firebaseConfig가 없을 수 있으므로, 예외 처리
+            if (!firebaseConfig || !firebaseConfig.projectId) {
+                console.warn("Firebase config is missing or invalid. Firebase features (multi-user sync) will be disabled. Falling back to LocalStorage.");
+                
+                // Canvas 환경이었는데 실패한 경우에도 알림은 띄우지 않고 콘솔 경고만 남깁니다.
+                
+                window.checkAndInitializeQuiz();
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                window.db = getFirestore(app);
+                window.auth = getAuth(app);
+
+                // 사용자 인증 처리
+                onAuthStateChanged(window.auth, async (user) => {
+                    if (user) {
+                        window.userId = user.uid;
+                        console.log("Firebase Auth Ready. User ID:", window.userId);
+                    } else {
+                        // 초기 토큰이 있으면 커스텀 인증, 없으면 익명 인증 시도
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(window.auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(window.auth);
+                        }
+                    }
+                    // 인증 상태가 확정된 후 메인 메뉴 렌더링 시작
+                    window.checkAndInitializeQuiz();
+                });
+            } catch (error) {
+                console.error("Firebase initialization or authentication failed:", error);
+                window.showNotification('시스템 오류: Firebase 초기화에 실패했습니다. 로컬 저장소로 작동합니다.', 'error');
+                // 오류 발생 시에도 퀴즈 기능은 로컬 스토리지를 사용하여 작동하도록 시도
+                window.checkAndInitializeQuiz(); 
+            }
+        }
+
+        // 전역 초기화 함수 실행
+        window.onload = initializeFirebase;
+    </script>
+</head>
+<body>
+
+<div id="app-container">
+    <h1 class="text-3xl font-bold mb-8 text-white">랜덤 상식 퀴즈</h1>
+
+    <div id="content" class="w-full flex flex-col items-center">
+        <!-- 콘텐츠가 여기에 로드됩니다 (메인 메뉴, 퀴즈, 복습 등) -->
+    </div>
+
+    <!-- 로딩 및 알림 메시지 영역 -->
+    <div id="notification-area" class="fixed top-0 left-0 w-full h-full bg-black bg-opacity-70 backdrop-blur-sm hidden flex justify-center items-center z-50">
+        <div id="notification-box" class="quiz-card p-6 text-center shadow-2xl">
+            <p id="notification-message" class="text-xl font-semibold"></p>
+            <div id="loading-spinner" class="mt-4 animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-purple-400 mx-auto hidden"></div>
+            <button id="notification-ok-button" class="gradient-button mt-6 py-2 px-6 rounded-full text-sm hidden" onclick="window.hideNotification()">확인</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // =========================================================================
+    // 1. 전역 설정 및 유틸리티 함수
+    // =========================================================================
+
+    const QUIZ_TOPICS = [
+        '디지털 리터러시', '환경', '과학', '정치', '경제', '사회', 
+        '국어 맞춤법', '국어 속담', '지리', '역사'
+    ];
+    const LOCAL_STORAGE_QUIZ_KEY = 'accumulated_quiz_data';
+    const LOCAL_STORAGE_HISTORY_KEY = 'quiz_history';
+    const LOCAL_STORAGE_DATE_KEY = 'last_generated_date';
+    const LOCAL_STORAGE_API_KEY = 'gemini_api_key'; 
+    const contentDiv = document.getElementById('content');
+    
+    // 타이머 관련 전역 변수
+    let timerInterval = null;
+    const TIME_LIMIT = 15;
+    
+    let accumulatedQuizzes = [];
+    let quizHistory = [];
+    let currentQuizSet = [];
+    let quizMode = 'menu'; 
+    let currentQuestionIndex = 0;
+
+
+    /** @description UUID를 생성합니다. (랜덤 ID) */
+    function generateUUID() {
+        return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            const r = Math.random() * 16 | 0, v = c === 'x' ? r : (r & 0x3 | 0x8);
+            return v.toString(16);
+        });
+    }
+
+    /** @description 배열을 섞습니다. (Fisher-Yates 알고리즘) */
+    function shuffleArray(array) {
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[j]] = array[j], array[i];
+        }
+        return array;
+    }
+
+    /**
+     * @description 알림 메시지 또는 로딩 스피너를 표시합니다.
+     * @param {string} message - 표시할 메시지
+     * @param {'loading'|'info'|'error'} type - 메시지 유형
+     * @param {boolean} [showButton=false] - 확인 버튼 표시 여부
+     */
+    window.showNotification = (message, type, showButton = false) => {
+        const area = document.getElementById('notification-area');
+        const msg = document.getElementById('notification-message');
+        const spinner = document.getElementById('loading-spinner');
+        const button = document.getElementById('notification-ok-button');
+
+        msg.textContent = message;
+        spinner.classList.add('hidden');
+        button.classList.add('hidden');
+
+        if (type === 'loading') {
+            spinner.classList.remove('hidden');
+        } else if (showButton || type === 'error' || type === 'info') {
+            button.classList.remove('hidden');
+        }
+        
+        // 배경색 및 스타일 조정 (선택적)
+        const box = document.getElementById('notification-box');
+        if (type === 'error') {
+            box.style.borderColor = '#ef4444'; // Red
+        } else {
+            box.style.borderColor = 'rgba(167, 139, 250, 0.3)';
+        }
+
+        area.classList.remove('hidden');
+    };
+
+    /** @description 알림 메시지 영역을 숨깁니다. */
+    window.hideNotification = () => {
+        document.getElementById('notification-area').classList.add('hidden');
+    };
+
+    /** @description 로컬 스토리지에서 퀴즈 데이터를 불러옵니다. */
+    function loadQuizData() {
+        try {
+            const data = localStorage.getItem(LOCAL_STORAGE_QUIZ_KEY);
+            return data ? JSON.parse(data) : [];
+        } catch (e) {
+            console.error("로컬 스토리지에서 퀴즈 데이터 로드 실패:", e);
+            return [];
+        }
+    }
+
+    /** @description 로컬 스토리지에 퀴즈 데이터를 저장합니다. */
+    function saveQuizData(data) {
+        try {
+            localStorage.setItem(LOCAL_STORAGE_QUIZ_KEY, JSON.stringify(data));
+        } catch (e) {
+            console.error("로컬 스토리지에 퀴즈 데이터 저장 실패:", e);
+        }
+    }
+
+    /** @description 로컬 스토리지에서 퀴즈 히스토리를 불러옵니다. */
+    function loadQuizHistory() {
+        try {
+            const data = localStorage.getItem(LOCAL_STORAGE_HISTORY_KEY);
+            return data ? JSON.parse(data) : [];
+        } catch (e) {
+            console.error("로컬 스토리지에서 퀴즈 히스토리 로드 실패:", e);
+            return [];
+        }
+    }
+
+    /** @description 로컬 스토리지에 퀴즈 히스토리를 저장합니다. */
+    function saveQuizHistory(data) {
+        try {
+            localStorage.setItem(LOCAL_STORAGE_HISTORY_KEY, JSON.stringify(data));
+        } catch (e) {
+            console.error("로컬 스토리지에 퀴즈 히스토리 저장 실패:", e);
+        }
+    }
+    
+    /** @description 로컬 스토리지에서 API 키를 가져옵니다. */
+    function getApiKey() {
+        return localStorage.getItem(LOCAL_STORAGE_API_KEY) || '';
+    }
+
+    /** @description 로컬 스토리지에 API 키를 저장합니다. */
+    window.saveApiKey = (key) => {
+        const trimmedKey = key.trim();
+        localStorage.setItem(LOCAL_STORAGE_API_KEY, trimmedKey);
+        renderMainMenu(); // 키 저장 후 메인 메뉴 새로고침
+        // 🔑 API 키 저장/제거 시 알림 메시지 대신 UI 업데이트에 의존
+    }
+
+    // =========================================================================
+    // 2. AI API 연동 (문제 생성 로직)
+    // =========================================================================
+
+    /**
+     * @description AI API를 호출하여 새로운 퀴즈를 생성합니다. (4지선다형)
+     * @param {number} count - 생성할 문제 수 (8 또는 4)
+     * @returns {Promise<Array<Object>>} 생성된 퀴즈 배열
+     */
+    async function generateNewQuestions(count) {
+        const apiKey = getApiKey();
+        // **수정된 부분:** 키 확인은 startQuiz에서 이미 했지만, 방어 코드 추가
+        if (!apiKey) {
+            // 이 경로는 startQuiz에서 이미 차단되었지만, 안전을 위해 추가
+            console.error("API Key missing during generation attempt.");
+            return [];
+        }
+
+        window.showNotification(`새로운 퀴즈 ${count}개 생성 중...`, 'loading');
+        
+        const topicsNeeded = Math.ceil(count / 2); 
+        const questionsPerTopic = count / topicsNeeded;
+
+        const shuffledTopics = [...QUIZ_TOPICS].sort(() => 0.5 - Math.random());
+        const selectedTopics = shuffledTopics.slice(0, topicsNeeded);
+
+        const systemPrompt = `Act as a strict quiz master. Generate exactly ${count} unique, challenging general knowledge questions in Korean, divided equally among ${topicsNeeded} topics: [${selectedTopics.join(', ')}]. You must generate exactly ${questionsPerTopic} questions per topic. For each question, provide the correct answer, three plausible incorrect distractors, and a detailed explanation in Korean covering why the answer is correct and briefly explaining why the incorrect options are wrong.`;
+        
+        const userQuery = `새로운 4지선다형 퀴즈 ${count}개를 ${selectedTopics.join(', ')} 주제로 생성해 주세요. 각 문제에는 고유 ID, 주제, 질문, 정답, 그리고 정답을 포함한 4개의 보기(options) 배열, 그리고 정답과 오답에 대한 명확한 해설이 포함되어야 합니다.`;
+        
+        // API URL에 동적으로 키 주입
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+        
+        const responseSchema = {
+            type: "ARRAY",
+            items: {
+                type: "OBJECT",
+                properties: {
+                    "id": { "type": "STRING", "description": "고유 식별자 (UUID)" },
+                    "topic": { "type": "STRING", "description": "10가지 주제 중 하나" },
+                    "question": { "type": "STRING", "description": "질문 내용" },
+                    "answer": { "type": "STRING", "description": "정확한 정답 (보기 중 하나)" },
+                    "options": { 
+                        "type": "ARRAY", 
+                        "items": { "type": "STRING" },
+                        "description": "정답을 포함한 4개의 보기"
+                    },
+                    "explanation": { "type": "STRING", "description": "정답과 오답을 포함하는 상세 해설" }
+                },
+                "required": ["id", "topic", "question", "answer", "options", "explanation"],
+                "propertyOrdering": ["id", "topic", "question", "answer", "options", "explanation"]
+            }
+        };
+
+        const payload = {
+            contents: [{ parts: [{ text: userQuery }] }],
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            generationConfig: {
+                responseMimeType: "application/json",
+                responseSchema: responseSchema
+            }
+        };
+
+        const maxRetries = 3;
+        for (let i = 0; i < maxRetries; i++) {
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                if (!response.ok) {
+                    const errorBody = await response.text();
+                    console.error(`API response error (Status: ${response.status}):`, errorBody);
+                    
+                    let errorMessage = `API 호출 실패 (HTTP ${response.status}).`;
+                    
+                    try {
+                        const errorJson = JSON.parse(errorBody);
+                        if (errorJson.error && errorJson.error.message) {
+                            errorMessage += `\n서버 응답: ${errorJson.error.message.substring(0, 100)}...`;
+                        } else {
+                            errorMessage += `\n서버 본문: ${errorBody.substring(0, 100)}...`;
+                        }
+                    } catch (e) {
+                         errorMessage += `\n서버 본문: ${errorBody.substring(0, 100)}...`;
+                    }
+                    
+                    throw new Error(errorMessage);
+                }
+
+                const result = await response.json();
+                const jsonText = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (!jsonText) throw new Error("API did not return structured content.");
+
+                let newQuizzes = JSON.parse(jsonText);
+                
+                newQuizzes = newQuizzes.filter(q => 
+                    q.question && q.answer && Array.isArray(q.options) && q.options.length === 4
+                    && q.explanation
+                ).map(q => ({
+                    ...q,
+                    id: q.id || generateUUID(),
+                    topic: q.topic || '일반 상식',
+                    question: q.question,
+                    answer: q.answer,
+                    options: q.options,
+                    explanation: q.explanation
+                }));
+                
+                if (newQuizzes.length !== count) {
+                    throw new Error(`Generated quiz count is ${newQuizzes.length}, expected ${count}.`);
+                }
+                
+                window.hideNotification();
+                return newQuizzes;
+            } catch (error) {
+                console.error(`Attempt ${i + 1} failed:`, error);
+                
+                if (i === maxRetries - 1) {
+                    // **수정된 부분:** API 키 오류와 일반 API 실패 오류 분리 처리
+                    let finalErrorMessage = `퀴즈 생성에 최종 실패했습니다. 오류: ${error.message}`;
+                    if (error.message.includes('400') || error.message.includes('API key')) {
+                        finalErrorMessage = '🔑 API 키가 유효하지 않거나 할당량을 초과했습니다. 키를 확인하거나 교체해주세요.';
+                    }
+                    
+                    window.showNotification(finalErrorMessage, 'error', true);
+                    return [];
+                }
+                
+                await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000)); 
+            }
+        }
+        
+        return [];
+    }
+
+    /** @description 로컬 데이터와 현재 날짜를 확인하여 새로운 퀴즈를 생성할지 결정합니다. */
+    window.checkAndInitializeQuiz = async () => {
+        // **수정 없음:** 데이터 로드
+        accumulatedQuizzes = loadQuizData();
+        quizHistory = loadQuizHistory();
+        
+        renderMainMenu();
+    };
+
+    // =========================================================================
+    // 3. 타이머 로직 (기존 유지)
+    // =========================================================================
+
+    /** @description 15초 타이머를 시작합니다. */
+    function startTimer() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        let timeLeft = TIME_LIMIT;
+        const timerElement = document.getElementById('quiz-timer');
+        if (timerElement) {
+            timerElement.textContent = timeLeft;
+            timerElement.style.color = '#4ade80'; // Green
+
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                if (timerElement) {
+                    timerElement.textContent = timeLeft;
+                    
+                    if (timeLeft <= 5) {
+                        timerElement.style.color = '#ef4444'; // Red-400
+                        timerElement.classList.add('animate-pulse');
+                    } else if (timeLeft <= 10) {
+                        timerElement.style.color = '#facc15'; // Yellow-400
+                    }
+                    
+                    timerElement.classList.remove('timer-animate'); 
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => {
+                            timerElement.classList.add('timer-animate');
+                        });
+                    });
+
+                }
+
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    timeUp();
+                }
+            }, 1000);
+        }
+    }
+    
+    /** @description 시간이 초과되었을 때 처리합니다. */
+    function timeUp() {
+        if (contentDiv.querySelector('#answer-reveal:not(.hidden)')) return; 
+        
+        const timerElement = document.getElementById('quiz-timer');
+        if(timerElement) timerElement.classList.remove('animate-pulse', 'timer-animate');
+
+        window.showNotification('⏳ 시간이 초과되었습니다!', 'info', true);
+        
+        simulateTimeOverAnswer();
+    }
+    
+    /** @description 시간이 초과되었을 때 오답 처리를 시뮬레이션합니다. */
+    function simulateTimeOverAnswer() {
+        const q = currentQuizSet[currentQuestionIndex];
+        const resultMessage = document.getElementById('result-message');
+        const answerReveal = document.getElementById('answer-reveal');
+        const answerDisplay = document.getElementById('correct-answer-display');
+        const explanationDisplay = document.getElementById('explanation-display'); 
+
+        contentDiv.querySelectorAll('.quiz-option-button').forEach(btn => {
+            btn.disabled = true;
+            btn.classList.remove('hover:bg-purple-600');
+            
+            const btnOption = btn.getAttribute('data-option');
+            const normalizedCorrectAnswer = q.answer.toLowerCase().replace(/\s/g, '');
+            const normalizedBtnOption = btnOption.toLowerCase().replace(/\s/g, '');
+            
+            if (normalizedBtnOption === normalizedCorrectAnswer) {
+                 btn.classList.add('bg-green-800', 'border-green-500'); 
+            }
+        });
+
+        answerDisplay.textContent = q.answer;
+        explanationDisplay.textContent = q.explanation;
+        answerReveal.classList.remove('hidden');
+
+        resultMessage.innerHTML = '<span class="text-red-400">❌ 시간 초과! (오답 처리)</span>';
+        
+        quizHistory.push({
+            quizId: q.id,
+            topic: q.topic,
+            isCorrect: false,
+            answeredAt: new Date().toISOString()
+        });
+        saveQuizHistory(quizHistory);
+    }
+    
+    // =========================================================================
+    // 4. UI 렌더링 및 모드별 로직
+    // =========================================================================
+
+    /** @description 메인 메뉴 화면을 렌더링합니다. (API 키 입력 필드 추가) */
+    function renderMainMenu() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        quizMode = 'menu';
+        const incorrectCount = quizHistory.filter(h => !h.isCorrect).length;
+        const currentApiKey = getApiKey();
+        const isKeyPresent = currentApiKey.length > 0;
+        
+        // API 키 상태 메시지
+        const keyStatusHtml = isKeyPresent 
+            ? `<span class="text-green-400">✅ 퀴즈 생성 준비 완료!</span>`
+            : `<span class="text-yellow-400 font-extrabold">🚨 필수: Gemini API 키를 입력하고 저장해주세요.</span>`;
+            
+        const quizButtonDisabled = !isKeyPresent;
+
+        contentDiv.innerHTML = `
+            <div class="w-full text-center p-6">
+                <p class="text-xl mb-4 text-gray-300">
+                    현재 누적된 총 퀴즈 수: <span class="text-purple-400 font-bold">${accumulatedQuizzes.length}</span>개
+                </p>
+
+                <!-- API Key Input Section (추가됨) -->
+                <div class="bg-gray-800 p-4 rounded-xl mb-8 w-full shadow-inner text-left">
+                    <p class="text-lg font-semibold mb-2">${keyStatusHtml}</p>
+                    <input type="password" id="api-key-input" 
+                           placeholder="여기에 Gemini API 키를 입력하세요 (필수)" 
+                           value="${currentApiKey}"
+                           oninput="document.getElementById('save-key-btn').disabled = this.value.trim().length === 0"
+                           class="w-full p-2 rounded-lg bg-gray-700 text-white placeholder-gray-400 focus:ring-purple-500 focus:border-purple-500 border-none">
+                    <button id="save-key-btn" 
+                            class="gradient-button w-full mt-3 py-2 rounded-lg text-sm"
+                            onclick="window.saveApiKey(document.getElementById('api-key-input').value)"
+                            ${currentApiKey.length === 0 ? 'disabled' : ''}>
+                        API 키 저장
+                    </button>
+                    ${isKeyPresent ? `<button class="w-full mt-2 py-2 rounded-lg text-sm bg-red-600 hover:bg-red-700" onclick="window.saveApiKey('')">키 제거</button>` : ''}
+                </div>
+                <!-- End API Key Input Section -->
+                
+                <div class="flex flex-col space-y-6">
+                    <button id="start-quiz-btn" class="gradient-button w-full py-4 px-8 rounded-xl text-lg shadow-lg" 
+                            onclick="startQuiz()" ${quizButtonDisabled ? 'disabled' : ''}>
+                        🚀 퀴즈 세트 도전 (8문제 랜덤 풀이)
+                    </button>
+                    <button id="review-mode-btn" class="gradient-button w-full py-4 px-8 rounded-xl text-lg shadow-lg" 
+                            onclick="startReviewMode()" ${incorrectCount === 0 ? 'disabled' : ''}>
+                        📚 복습 모드 (${incorrectCount}개 틀린 문제)
+                    </button>
+                    <p class="text-sm mt-8 text-gray-400">
+                        * 퀴즈 도전을 위해서는 **API 키 입력이 필수**이며, 데이터는 로컬 브라우저에 저장됩니다.
+                    </p>
+                </div>
+            </div>
+        `;
+    }
+
+    /** @description 퀴즈 모드를 시작하고, 필요 시 문제를 생성합니다. */
+    async function startQuiz() {
+        quizMode = 'quiz';
+        currentQuestionIndex = 0;
+
+        const apiKey = getApiKey();
+        if (!apiKey) {
+             // **수정된 부분:** 키 없으면 즉시 알림 띄우고 종료
+            window.showNotification('🔑 Gemini API 키가 입력되지 않았습니다. 메인 메뉴에서 키를 입력해주세요.', 'error', true);
+            renderMainMenu();
+            return;
+        }
+
+        const lastDate = localStorage.getItem(LOCAL_STORAGE_DATE_KEY);
+        const today = new Date().toDateString();
+
+        let generateCount = 0;
+        let isFirstAccessToday = lastDate !== today;
+        let hasEnoughQuizzes = accumulatedQuizzes.length >= 8;
+
+        // 오늘의 첫 접근이거나, 누적 퀴즈가 아예 없을 때
+        if (isFirstAccessToday || accumulatedQuizzes.length === 0) {
+            generateCount = 8;
+        } else if (!hasEnoughQuizzes) {
+            // 충분한 문제가 없을 때 4개만 추가 생성
+            generateCount = 4;
+        }
+        // 충분한 문제가 있고, 오늘 첫 접근이 아니면 generateCount = 0
+
+        if (generateCount > 0) {
+            const newQuizzes = await generateNewQuestions(generateCount);
+            
+            if (newQuizzes.length === generateCount) {
+                // 성공적으로 퀴즈를 생성했을 때만 데이터 업데이트
+                accumulatedQuizzes = [...accumulatedQuizzes, ...newQuizzes];
+                saveQuizData(accumulatedQuizzes);
+                
+                if (isFirstAccessToday) {
+                    localStorage.setItem(LOCAL_STORAGE_DATE_KEY, today);
+                    window.showNotification(`🎉 오늘의 새로운 퀴즈 ${generateCount}개가 추가되었습니다! 총 ${accumulatedQuizzes.length}개의 퀴즈가 누적되었습니다.`, 'info', true);
+                } else {
+                    window.showNotification(`🎉 추가 퀴즈 ${generateCount}개가 생성되었습니다! 총 ${accumulatedQuizzes.length}개의 퀴즈가 누적되었습니다.`, 'info', true);
+                }
+                // 알림을 닫는 동작은 사용자가 '확인'을 눌렀을 때 실행됨 (window.hideNotification() -> renderQuestion or renderMainMenu)
+            } else {
+                // 퀴즈 생성에 실패했으나, 기존 퀴즈가 있을 경우
+                if (accumulatedQuizzes.length >= 8) {
+                    window.showNotification('새 퀴즈 생성에 실패했지만, 기존 퀴즈로 퀴즈를 시작합니다.', 'info', true);
+                    // generateNewQuestions에서 이미 실패 알림을 띄웠다면, 여기서는 추가 알림 없이 로직을 진행합니다.
+                } else {
+                    // **수정된 부분:** 기존 퀴즈가 없고 생성 실패 시 퀴즈 시작을 막고 메뉴로 복귀.
+                    // generateNewQuestions에서 이미 에러 알림을 띄웠으므로, 추가 알림 없이 메뉴로 복귀
+                    renderMainMenu();
+                    return; 
+                }
+            }
+        } 
+
+        // 퀴즈를 풀 만큼 문제가 없으면 메뉴로 복귀
+        if (accumulatedQuizzes.length < 8) {
+             window.showNotification('퀴즈를 풀기 위한 최소 문제(8개)가 부족합니다. API 키를 확인해주세요.', 'error', true);
+             renderMainMenu();
+             return;
+        }
+
+        // 퀴즈 풀이용 세트 준비
+        currentQuizSet = [...accumulatedQuizzes]
+            .sort(() => 0.5 - Math.random()) 
+            .filter(q => q.options && q.options.length === 4) 
+            .slice(0, 8); 
+        
+        // **수정된 부분:** 퀴즈 셋이 준비된 후에도 문제가 없으면 시작 불가
+        if (currentQuizSet.length === 0) {
+            window.showNotification('풀 수 있는 퀴즈가 현재 없습니다. 문제를 생성하지 못했거나 데이터가 유효하지 않습니다.', 'error', true);
+            renderMainMenu();
+            return;
+        }
+        
+        // 퀴즈 렌더링 시작
+        renderQuestion();
+    }
+
+    /** @description 현재 문제를 렌더링합니다. (기존 유지) */
+    function renderQuestion() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        if (currentQuestionIndex >= currentQuizSet.length) {
+            endQuiz();
+            return;
+        }
+
+        const q = currentQuizSet[currentQuestionIndex];
+        
+        let shuffledOptions = [...(q.options || [q.answer])];
+        if (shuffledOptions.length === 4) {
+            shuffledOptions = shuffleArray(shuffledOptions);
+        } else {
+            shuffledOptions = [q.answer];
+        }
+
+
+        const optionsHtml = shuffledOptions.map((option, index) => `
+            <button class="quiz-option-button w-full py-3 px-4 rounded-xl text-lg text-left mb-3 shadow-md" 
+                    data-option="${option}" onclick="selectAnswer('${option}')">
+                ${['①', '②', '③', '④'][index]} ${option}
+            </button>
+        `).join('');
+
+
+        contentDiv.innerHTML = `
+            <div class="flex justify-between items-center w-full mb-4">
+                <p class="text-base text-purple-300">
+                    ${currentQuestionIndex + 1}/${currentQuizSet.length} | 주제: ${q.topic}
+                </p>
+                <div id="quiz-timer" class="text-4xl font-extrabold text-green-400 leading-none">
+                    ${TIME_LIMIT}
+                </div>
+            </div>
+
+            <div class="quiz-card mb-6 w-full shadow-2xl">
+                <p class="text-2xl font-semibold text-white">
+                    Q. ${q.question}
+                </p>
+            </div>
+            
+            <div id="options-container" class="w-full">
+                ${optionsHtml}
+            </div>
+
+            <div id="result-message" class="mt-4 text-center font-bold text-xl min-h-[30px]"></div>
+            
+            <div id="answer-reveal" class="quiz-card mt-4 hidden text-center">
+                <p class="text-sm text-gray-300">정답</p>
+                <p class="text-2xl font-extrabold text-green-400 mb-3" id="correct-answer-display"></p>
+                
+                <div class="text-left bg-gray-700 p-4 rounded-lg mt-4">
+                    <p class="text-sm font-semibold text-purple-300 mb-2">해설</p>
+                    <p class="text-base text-gray-200" id="explanation-display"></p>
+                </div>
+                
+                <button id="main-action-button" class="gradient-button mt-4 py-2 px-6 rounded-full text-sm" onclick="nextQuestion()">
+                    다음 문제
+                </button>
+            </div>
+        `;
+        
+        startTimer();
+    }
+
+    /** @description 퀴즈 정답을 확인하고 결과를 기록합니다. (기존 유지) */
+    window.selectAnswer = (selectedOption) => {
+        if (timerInterval) clearInterval(timerInterval);
+        
+        if (contentDiv.querySelector('#answer-reveal:not(.hidden)')) return; 
+
+        const timerElement = document.getElementById('quiz-timer');
+        if(timerElement) timerElement.classList.remove('animate-pulse', 'timer-animate');
+        
+        const q = currentQuizSet[currentQuestionIndex];
+        const normalizedSelected = selectedOption.toLowerCase().replace(/\s/g, '');
+        const normalizedCorrectAnswer = q.answer.toLowerCase().replace(/\s/g, '');
+
+        const isCorrect = normalizedSelected === normalizedCorrectAnswer;
+        
+        const resultMessage = document.getElementById('result-message');
+        const answerReveal = document.getElementById('answer-reveal');
+        const answerDisplay = document.getElementById('correct-answer-display');
+        const explanationDisplay = document.getElementById('explanation-display'); 
+
+        contentDiv.querySelectorAll('.quiz-option-button').forEach(btn => {
+            btn.disabled = true;
+            const btnOption = btn.getAttribute('data-option');
+            const normalizedBtnOption = btnOption.toLowerCase().replace(/\s/g, '');
+            
+            if (normalizedBtnOption === normalizedSelected) {
+                 btn.classList.add(isCorrect ? 'bg-green-600' : 'bg-red-600');
+                 btn.classList.remove('bg-gray-700', 'hover:bg-purple-600');
+            } else if (normalizedBtnOption === normalizedCorrectAnswer) {
+                 btn.classList.add('bg-green-800', 'border-green-500'); 
+                 btn.classList.remove('bg-gray-700', 'hover:bg-purple-600');
+            } else {
+                 btn.classList.remove('hover:bg-purple-600');
+            }
+        });
+
+
+        answerDisplay.textContent = q.answer;
+        explanationDisplay.textContent = q.explanation;
+        answerReveal.classList.remove('hidden');
+
+        if (isCorrect) {
+            resultMessage.innerHTML = '<span class="text-green-400">✅ 정답입니다!</span>';
+        } else {
+            resultMessage.innerHTML = '<span class="text-red-400">❌ 오답입니다.</span>';
+        }
+
+        quizHistory.push({
+            quizId: q.id,
+            topic: q.topic,
+            isCorrect: isCorrect,
+            answeredAt: new Date().toISOString()
+        });
+        saveQuizHistory(quizHistory);
+    };
+
+    /** @description 다음 문제로 넘어갑니다. (기존 유지) */
+    window.nextQuestion = () => {
+        if (timerInterval) clearInterval(timerInterval);
+        currentQuestionIndex++;
+        renderQuestion();
+    };
+
+    /** @description 퀴즈를 종료하고 결과를 표시합니다. (기존 유지) */
+    function endQuiz() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        const total = currentQuizSet.length;
+        const recentHistory = quizHistory.slice(-total); 
+        const correctCount = recentHistory.filter(h => h.isCorrect).length;
+        const score = Math.round((correctCount / total) * 100);
+
+        contentDiv.innerHTML = `
+            <div class="quiz-card w-full text-center p-8 shadow-2xl">
+                <p class="text-4xl font-extrabold mb-4 text-purple-400">퀴즈 종료!</p>
+                <p class="text-2xl mb-8">
+                    총 ${total}문제 중 <span class="text-green-400 font-bold">${correctCount}개</span> 정답!
+                </p>
+                <p class="text-6xl font-black mb-8">${score}점</p>
+                
+                <button id="main-action-button" class="gradient-button w-full py-3 rounded-xl text-lg shadow-lg" onclick="renderMainMenu()">
+                    메인 메뉴로 돌아가기
+                </button>
+            </div>
+        `;
+    }
+
+
+    // --- 복습 모드 로직 (기존 유지) ---
+
+    /** @description 복습 모드를 시작합니다. */
+    function startReviewMode() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        quizMode = 'review';
+        currentQuestionIndex = 0;
+        
+        const incorrectHistory = quizHistory.filter(h => !h.isCorrect);
+
+        currentQuizSet = incorrectHistory.map(h => {
+            const quiz = accumulatedQuizzes.find(q => q.id === h.quizId);
+            return quiz ? { ...quiz, historyId: h.quizId } : null;
+        }).filter(q => q && q.options && q.options.length === 4);
+
+        const incorrectCount = currentQuizSet.length;
+
+        if (incorrectCount === 0) {
+            window.showNotification('🎉 틀린 문제가 없습니다! 완벽해요.', 'info', true);
+            renderMainMenu();
+            return;
+        }
+
+        window.showNotification(`📚 복습 모드를 시작합니다. 총 ${incorrectCount}개의 틀린 문제가 있습니다.`, 'info');
+        renderReviewQuestion();
+    }
+
+    /** @description 복습 문제를 렌더링합니다. */
+    function renderReviewQuestion() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        if (currentQuestionIndex >= currentQuizSet.length) {
+            endReview();
+            return;
+        }
+
+        const q = currentQuizSet[currentQuestionIndex];
+        
+        let shuffledOptions = [...(q.options || [q.answer])];
+        if (shuffledOptions.length === 4) {
+             shuffledOptions = shuffleArray(shuffledOptions);
+        } else {
+            shuffledOptions = [q.answer];
+        }
+
+        const optionsHtml = shuffledOptions.map((option, index) => {
+            const isCorrectOption = option.toLowerCase().replace(/\s/g, '') === q.answer.toLowerCase().replace(/\s/g, '');
+            const style = isCorrectOption ? 'bg-green-800 text-white font-bold border-green-500' : 'bg-gray-700 text-gray-300 border-transparent';
+            
+            return `
+                <button class="w-full py-3 px-4 rounded-xl text-lg text-left mb-3 shadow-md border ${style}" disabled>
+                    ${['①', '②', '③', '④'][index]} ${option} ${isCorrectOption ? ' ✅ 정답' : ''}
+                </button>
+            `;
+        }).join('');
+
+        contentDiv.innerHTML = `
+            <div class="quiz-card w-full mb-6 shadow-2xl">
+                <p class="text-sm text-purple-300 mb-2">
+                    복습 문제 ${currentQuestionIndex + 1}/${currentQuizSet.length} | 주제: ${q.topic}
+                </p>
+                <p class="text-2xl font-semibold mb-6 text-white">
+                    Q. ${q.question}
+                </p>
+            </div>
+            
+            <div id="options-container" class="w-full mb-4">
+                ${optionsHtml}
+            </div>
+            
+            <div class="text-left quiz-card p-4 rounded-lg mt-4 w-full">
+                <p class="text-sm font-semibold text-purple-300 mb-2">정답: <span class="text-green-400 font-bold">${q.answer}</span></p>
+                <p class="text-sm font-semibold text-purple-300 mb-2 mt-4 border-t border-gray-600 pt-4">해설</p>
+                <p class="text-base text-gray-200">${q.explanation || '해설 정보가 없습니다.'}</p>
+            </div>
+
+            <button id="main-action-button" class="gradient-button mt-6 w-full py-3 rounded-xl text-lg shadow-lg" onclick="nextReviewQuestion()">
+                다음 복습 문제 확인
+            </button>
+            
+            <button class="text-sm text-gray-400 mt-4 hover:text-red-400 transition-colors" onclick="removeReviewItem('${q.id}')">
+                ✅ 이 문제 이제 알아요 (오답 목록에서 제거)
+            </button>
+        `;
+    }
+
+    /** @description 다음 복습 문제로 넘어갑니다. */
+    window.nextReviewQuestion = () => {
+        currentQuestionIndex++;
+        renderReviewQuestion();
+    };
+    
+    /** @description 복습 목록에서 해당 문제를 제거하고 히스토리를 업데이트합니다. */
+    window.removeReviewItem = (quizId) => {
+        quizHistory = quizHistory.filter(h => !(h.quizId === quizId && !h.isCorrect));
+        saveQuizHistory(quizHistory);
+        
+        startReviewMode();
+    };
+
+    /** @description 복습 모드를 종료합니다. */
+    function endReview() {
+        if (timerInterval) clearInterval(timerInterval);
+
+        contentDiv.innerHTML = `
+            <div class="quiz-card w-full text-center p-8 shadow-2xl">
+                <p class="text-4xl font-extrabold mb-4 text-green-400">복습 완료!</p>
+                <p class="text-xl mb-8">
+                    틀렸던 모든 문제를 확인하셨습니다.
+                </p>
+                
+                <button class="gradient-button w-full py-3 rounded-xl text-lg shadow-lg" onclick="renderMainMenu()">
+                    메인 메뉴로 돌아가기
+                </button>
+            </div>
+        `;
+    }
+    
+    // =========================================================================
+    // 5. 키보드 접근성 (기존 유지)
+    // =========================================================================
+    
+    /** @description 전역 키 입력 이벤트를 처리합니다. */
+    function handleGlobalKeydown(event) {
+        if (event.key === 'Enter') {
+            event.preventDefault(); 
+
+            const notificationArea = document.getElementById('notification-area');
+            const okButton = document.getElementById('notification-ok-button');
+            if (notificationArea && !notificationArea.classList.contains('hidden') && okButton && !okButton.classList.contains('hidden')) {
+                okButton.click();
+                return;
+            }
+
+            const mainActionButton = document.getElementById('main-action-button');
+            if (mainActionButton && !mainActionButton.classList.contains('hidden') && !mainActionButton.disabled) {
+                mainActionButton.click();
+                return;
+            }
+
+            const startQuizButton = document.getElementById('start-quiz-btn');
+            if (quizMode === 'menu' && startQuizButton && !startQuizButton.disabled) {
+                startQuizButton.click();
+                return;
+            }
+            
+            const optionsContainer = document.getElementById('options-container');
+            if (quizMode === 'quiz' && optionsContainer && !contentDiv.querySelector('#answer-reveal:not(.hidden)')) {
+                const optionButtons = Array.from(optionsContainer.querySelectorAll('.quiz-option-button:not([disabled])'));
+                
+                if (optionButtons.length > 0) {
+                    optionButtons[0].click();
+                    return;
+                }
+            }
+        }
+    }
+
+    document.addEventListener('keydown', handleGlobalKeydown);
+
+</script>
+
+</body>
+</html>
